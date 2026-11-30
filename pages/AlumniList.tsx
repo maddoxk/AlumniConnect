@@ -3,11 +3,35 @@ import { useNavigate } from 'react-router-dom';
 import { 
   Search, Filter, Plus, Mail, MapPin, Briefcase, FileUp, 
   X, CheckCircle, RotateCcw, LayoutGrid, Table, Download, 
-  ChevronRight, SlidersHorizontal, ArrowUpDown
+  ChevronRight, SlidersHorizontal, ArrowUpDown, UserPlus
 } from 'lucide-react';
-import { getAlumni, bulkAddAlumni, resetToCSV, exportAlumniToCSV } from '../services/db';
+import {
+  getAlumni,
+  addAlumni,
+  bulkAddAlumni,
+  resetToCSV,
+  exportAlumniToCSV,
+  ENGAGEMENT_OPTIONS,
+  getEngagementAvailability,
+} from '../services/db';
 import { parseAlumniCSV } from '../utils/csvParser';
-import { AlumniProfile } from '../types';
+import { AlumniProfile, EngagementAvailability } from '../types';
+import AlumniProfileModal from '../components/AlumniProfileModal';
+
+const EngagementBadges = ({ alum, className = '' }: { alum: AlumniProfile; className?: string }) => {
+  const availability = getEngagementAvailability(alum);
+  const active = ENGAGEMENT_OPTIONS.filter(opt => availability[opt.key]);
+  if (active.length === 0) return null;
+  return (
+    <div className={`flex flex-wrap gap-1 ${className}`}>
+      {active.map(opt => (
+        <span key={opt.key} className="badge-emerald text-[10px]">
+          {opt.shortLabel}
+        </span>
+      ))}
+    </div>
+  );
+};
 
 const AlumniList = () => {
   const navigate = useNavigate();
@@ -15,10 +39,13 @@ const AlumniList = () => {
   const [industryFilter, setIndustryFilter] = useState('All');
   const [cohortFilter, setCohortFilter] = useState('All');
   const [locationFilter, setLocationFilter] = useState('All');
+  const [engagementFilter, setEngagementFilter] = useState<'All' | 'any' | keyof EngagementAvailability>('All');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('table');
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [csvContent, setCsvContent] = useState('');
   const [importStatus, setImportStatus] = useState<{ count: number } | null>(null);
+  const [createdBanner, setCreatedBanner] = useState<{ id: string; name: string } | null>(null);
   
   const [refreshKey, setRefreshKey] = useState(0);
   const alumni = useMemo(() => getAlumni(), [refreshKey]);
@@ -50,22 +77,42 @@ const AlumniList = () => {
       else if (locationFilter === 'new-york') matchesLocation = a.location.toLowerCase().includes('ny') || a.location.toLowerCase().includes('new york');
       else if (locationFilter === 'other') matchesLocation = !a.location.toLowerCase().includes('co') && !a.location.toLowerCase().includes('ca') && !a.location.toLowerCase().includes('ny');
 
-      return matchesSearch && matchesIndustry && matchesCohort && matchesLocation;
+      const availability = getEngagementAvailability(a);
+      let matchesEngagement = true;
+      if (engagementFilter === 'any') {
+        matchesEngagement = ENGAGEMENT_OPTIONS.some(opt => availability[opt.key]);
+      } else if (engagementFilter !== 'All') {
+        matchesEngagement = availability[engagementFilter];
+      }
+
+      return matchesSearch && matchesIndustry && matchesCohort && matchesLocation && matchesEngagement;
     });
-  }, [alumni, searchTerm, industryFilter, cohortFilter, locationFilter]);
+  }, [alumni, searchTerm, industryFilter, cohortFilter, locationFilter, engagementFilter]);
 
   const industries = useMemo(() => 
     ['All', ...Array.from(new Set(alumni.map(a => a.industry).filter(ind => ind && ind !== '-'))).sort()],
     [alumni]
   );
 
-  const activeFiltersCount = (industryFilter !== 'All' ? 1 : 0) + (cohortFilter !== 'All' ? 1 : 0) + (locationFilter !== 'All' ? 1 : 0) + (searchTerm ? 1 : 0);
+  const activeFiltersCount =
+    (industryFilter !== 'All' ? 1 : 0) +
+    (cohortFilter !== 'All' ? 1 : 0) +
+    (locationFilter !== 'All' ? 1 : 0) +
+    (engagementFilter !== 'All' ? 1 : 0) +
+    (searchTerm ? 1 : 0);
 
   const handleClearFilters = () => {
     setSearchTerm('');
     setIndustryFilter('All');
     setCohortFilter('All');
     setLocationFilter('All');
+    setEngagementFilter('All');
+  };
+
+  const handleCreateAlumnus = (profile: AlumniProfile) => {
+    addAlumni(profile);
+    setRefreshKey(prev => prev + 1);
+    setCreatedBanner({ id: profile.id, name: profile.name });
   };
 
   const handleExportFiltered = () => {
@@ -117,7 +164,14 @@ const AlumniList = () => {
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center space-x-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button 
+            onClick={() => setShowCreateModal(true)}
+            className="btn-primary"
+          >
+            <UserPlus size={14} className="mr-1.5 text-slate-300" />
+            <span>Add Alumnus</span>
+          </button>
           <button 
             onClick={handleExportFiltered}
             className="btn-secondary"
@@ -143,11 +197,37 @@ const AlumniList = () => {
         </div>
       </div>
 
+      {createdBanner && (
+        <div className="flex items-center justify-between px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900">
+          <div className="flex items-center space-x-2">
+            <CheckCircle size={15} className="text-emerald-600 shrink-0" />
+            <span>
+              Added <span className="font-semibold">{createdBanner.name}</span> to the Pioneer directory.
+            </span>
+          </div>
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={() => navigate(`/alumni/${createdBanner.id}`)}
+              className="font-semibold text-emerald-800 hover:underline inline-flex items-center"
+            >
+              Open Dossier <ChevronRight size={12} className="ml-0.5" />
+            </button>
+            <button
+              onClick={() => setCreatedBanner(null)}
+              className="text-emerald-600 hover:text-emerald-900"
+              aria-label="Dismiss notification"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Filter and Control Bar */}
       <div className="card-institutional p-4 space-y-3">
-        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+        <div className="flex flex-col lg:flex-row lg:flex-wrap items-stretch lg:items-center gap-3">
           {/* Main Search Bar */}
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-[220px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
             <input 
               type="text"
@@ -167,7 +247,7 @@ const AlumniList = () => {
           </div>
 
           {/* Industry Filter Dropdown */}
-          <div className="w-full md:w-56 shrink-0">
+          <div className="w-full lg:w-48 shrink-0">
             <select 
               className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-slate-400 focus:bg-white text-slate-700 font-medium cursor-pointer"
               value={industryFilter}
@@ -181,7 +261,7 @@ const AlumniList = () => {
           </div>
 
           {/* Cohort Grad Year Filter */}
-          <div className="w-full md:w-44 shrink-0">
+          <div className="w-full lg:w-40 shrink-0">
             <select 
               className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-slate-400 focus:bg-white text-slate-700 font-medium cursor-pointer"
               value={cohortFilter}
@@ -196,7 +276,7 @@ const AlumniList = () => {
           </div>
 
           {/* Location Metro Filter */}
-          <div className="w-full md:w-44 shrink-0">
+          <div className="w-full lg:w-44 shrink-0">
             <select 
               className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-slate-400 focus:bg-white text-slate-700 font-medium cursor-pointer"
               value={locationFilter}
@@ -210,8 +290,24 @@ const AlumniList = () => {
             </select>
           </div>
 
+          {/* Engagement Readiness Filter */}
+          <div className="w-full lg:w-44 shrink-0">
+            <select
+              aria-label="Engagement Readiness"
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-slate-400 focus:bg-white text-slate-700 font-medium cursor-pointer"
+              value={engagementFilter}
+              onChange={(e) => setEngagementFilter(e.target.value as 'All' | 'any' | keyof EngagementAvailability)}
+            >
+              <option value="All">All Engagement</option>
+              <option value="any">Any Ready Flag</option>
+              {ENGAGEMENT_OPTIONS.map(opt => (
+                <option key={opt.key} value={opt.key}>{opt.shortLabel}</option>
+              ))}
+            </select>
+          </div>
+
           {/* View Mode Switcher */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0 self-end md:self-auto">
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0 self-end lg:self-auto">
             <button 
               onClick={() => setViewMode('table')}
               className={`p-1.5 rounded text-xs transition-colors ${
@@ -285,6 +381,7 @@ const AlumniList = () => {
                       <div className="text-[11px] text-slate-500 truncate max-w-xs">
                         {alum.major}
                       </div>
+                      <EngagementBadges alum={alum} className="mt-1" />
                     </td>
                     <td className="py-3 px-3 tabular-nums font-medium text-slate-600">
                       '{String(alum.gradYear).slice(2)}
@@ -375,6 +472,7 @@ const AlumniList = () => {
                     ))}
                   </div>
                 )}
+                <EngagementBadges alum={alum} className="pt-1" />
               </div>
             </div>
           ))}
@@ -467,6 +565,15 @@ const AlumniList = () => {
           </div>
         </div>
       )}
+
+      {/* Create Alumnus Modal */}
+      <AlumniProfileModal
+        isOpen={showCreateModal}
+        mode="create"
+        existingIndustries={industries.filter(i => i !== 'All')}
+        onClose={() => setShowCreateModal(false)}
+        onSave={handleCreateAlumnus}
+      />
     </div>
   );
 };

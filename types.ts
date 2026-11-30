@@ -1,4 +1,10 @@
 
+export interface EngagementAvailability {
+  mentorship: boolean;
+  guestPanels: boolean;
+  regionalEvents: boolean;
+}
+
 export interface AlumniProfile {
   id: string;
   name: string;
@@ -15,6 +21,7 @@ export interface AlumniProfile {
   bio?: string;
   lastUpdated?: string;
   lastContacted?: string;
+  engagementAvailability?: EngagementAvailability;
 }
 
 export interface Interaction {

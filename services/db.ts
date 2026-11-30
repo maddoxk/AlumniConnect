@@ -1,5 +1,5 @@
 
-import { AlumniProfile, Interaction, ChatMessage } from '../types';
+import { AlumniProfile, EngagementAvailability, Interaction, ChatMessage } from '../types';
 import { parseAlumniCSV } from '../utils/csvParser';
 
 const ALUMNI_KEY = 'alumniconnect_profiles';
@@ -438,8 +438,15 @@ export const getAlumni = (): AlumniProfile[] => {
   return JSON.parse(data);
 };
 
+const notifyDataChanged = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('alumniconnect:data-changed'));
+  }
+};
+
 export const saveAlumni = (profiles: AlumniProfile[]) => {
   localStorage.setItem(ALUMNI_KEY, JSON.stringify(profiles));
+  notifyDataChanged();
 };
 
 export const addAlumni = (profile: AlumniProfile) => {
@@ -455,7 +462,7 @@ export const bulkAddAlumni = (profiles: AlumniProfile[]) => {
 
 export const resetToCSV = () => {
   const parsed = parseAlumniCSV(CSV_CONTENT);
-  localStorage.setItem(ALUMNI_KEY, JSON.stringify(parsed));
+  saveAlumni(parsed);
   return parsed;
 };
 
@@ -473,9 +480,33 @@ export const getInteractions = (alumniId?: string): Interaction[] => {
   return interactions;
 };
 
+export const ENGAGEMENT_OPTIONS: ReadonlyArray<{
+  key: keyof EngagementAvailability;
+  label: string;
+  shortLabel: string;
+}> = [
+  { key: 'mentorship', label: 'Student Career Mentorship', shortLabel: 'Mentorship' },
+  { key: 'guestPanels', label: 'Department Guest Panels', shortLabel: 'Guest Panels' },
+  { key: 'regionalEvents', label: 'Regional Pioneer Chapter Events', shortLabel: 'Regional Events' },
+];
+
+export const getEngagementAvailability = (profile?: AlumniProfile): EngagementAvailability => ({
+  mentorship: Boolean(profile?.engagementAvailability?.mentorship),
+  guestPanels: Boolean(profile?.engagementAvailability?.guestPanels),
+  regionalEvents: Boolean(profile?.engagementAvailability?.regionalEvents),
+});
+
 export const addInteraction = (interaction: Interaction) => {
   const current = getInteractions();
   localStorage.setItem(INTERACTIONS_KEY, JSON.stringify([...current, interaction]));
+
+  const alumni = getAlumni();
+  const updatedAlumni = alumni.map(profile =>
+    profile.id === interaction.alumniId
+      ? { ...profile, lastContacted: interaction.date }
+      : profile
+  );
+  saveAlumni(updatedAlumni);
 };
 
 // Chat Persistence Service
@@ -496,21 +527,47 @@ export const clearInteractions = () => {
   localStorage.removeItem(INTERACTIONS_KEY);
 };
 
+const escapeCSVField = (value: string | number | undefined): string =>
+  `"${String(value ?? '').replace(/"/g, '""')}"`;
+
 export const exportAlumniToCSV = (profiles?: AlumniProfile[]): string => {
   const list = profiles || getAlumni();
-  const headers = ['Name', 'Headline', 'Company', 'Industry', 'Location', 'Graduation Year', 'Major', 'Email', 'Skills', 'Last Updated'];
-  const rows = list.map(p => [
-    `"${(p.name || '').replace(/"/g, '""')}"`,
-    `"${(p.headline || p.currentRole || '').replace(/"/g, '""')}"`,
-    `"${(p.company || '').replace(/"/g, '""')}"`,
-    `"${(p.industry || '').replace(/"/g, '""')}"`,
-    `"${(p.location || '').replace(/"/g, '""')}"`,
-    p.gradYear,
-    `"${(p.major || '').replace(/"/g, '""')}"`,
-    `"${(p.email || '').replace(/"/g, '""')}"`,
-    `"${(p.skills || []).join('; ')}"`,
-    `"${p.lastUpdated || ''}"`,
-  ]);
+  const headers = [
+    'Name',
+    'Headline',
+    'Company',
+    'Industry',
+    'Location',
+    'Graduation Year',
+    'Major',
+    'Email',
+    'Skills',
+    'Engagement Availability',
+    'Last Contacted',
+    'Last Updated',
+  ];
+  const rows = list.map(p => {
+    const availability = getEngagementAvailability(p);
+    const activeEngagement = ENGAGEMENT_OPTIONS
+      .filter(opt => availability[opt.key])
+      .map(opt => opt.shortLabel)
+      .join('; ');
+
+    return [
+      escapeCSVField(p.name),
+      escapeCSVField(p.headline || p.currentRole),
+      escapeCSVField(p.company),
+      escapeCSVField(p.industry),
+      escapeCSVField(p.location),
+      p.gradYear,
+      escapeCSVField(p.major),
+      escapeCSVField(p.email),
+      escapeCSVField((p.skills || []).join('; ')),
+      escapeCSVField(activeEngagement),
+      escapeCSVField(p.lastContacted),
+      escapeCSVField(p.lastUpdated),
+    ];
+  });
   return [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
 };
 
