@@ -4,25 +4,48 @@ import {
   ArrowLeft, Mail, MapPin, Briefcase, Calendar, 
   Linkedin, Shield, Plus, MessageSquare, Phone, 
   Users, CheckCircle2, Copy, Check, ExternalLink,
-  GraduationCap, Clock, Building, Award
+  GraduationCap, Clock, Building, Award, Pencil, Circle
 } from 'lucide-react';
-import { getAlumni, getInteractions, addInteraction } from '../services/db';
-import { Interaction } from '../types';
+import {
+  getAlumni,
+  getInteractions,
+  addInteraction,
+  updateAlumni,
+  ENGAGEMENT_OPTIONS,
+  getEngagementAvailability,
+} from '../services/db';
+import { AlumniProfile, EngagementAvailability, Interaction } from '../types';
+import AlumniProfileModal from '../components/AlumniProfileModal';
 
 const AlumniDetail = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [showInteractionForm, setShowInteractionForm] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
   const [newNote, setNewNote] = useState('');
   const [type, setType] = useState<Interaction['type']>('Email');
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [interactionList, setInteractionList] = useState<Interaction[]>([]);
+  const [alumni, setAlumni] = useState<AlumniProfile | undefined>(() =>
+    getAlumni().find(a => a.id === id)
+  );
 
-  const alumni = useMemo(() => getAlumni().find(a => a.id === id), [id]);
+  const existingIndustries = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          getAlumni()
+            .map(a => a.industry)
+            .filter(ind => ind && ind !== '-')
+        )
+      ).sort(),
+    [alumni]
+  );
 
-  // Load interactions into state so we don't need window.location.reload()
+  // Sync profile and interactions when route id changes
   React.useEffect(() => {
     if (id) {
+      setAlumni(getAlumni().find(a => a.id === id));
       setInteractionList(getInteractions(id));
     }
   }, [id]);
@@ -59,9 +82,31 @@ const AlumniDetail = () => {
     };
     addInteraction(interaction);
     setInteractionList(prev => [...prev, interaction]);
+    setAlumni(prev => (prev ? { ...prev, lastContacted: interaction.date } : prev));
     setNewNote('');
     setShowInteractionForm(false);
   };
+
+  const handleSaveProfile = (updated: AlumniProfile) => {
+    updateAlumni(updated);
+    setAlumni(updated);
+  };
+
+  const handleToggleEngagement = (key: keyof EngagementAvailability) => {
+    const currentAvailability = getEngagementAvailability(alumni);
+    const updated: AlumniProfile = {
+      ...alumni,
+      lastUpdated: new Date().toLocaleDateString('en-US'),
+      engagementAvailability: {
+        ...currentAvailability,
+        [key]: !currentAvailability[key],
+      },
+    };
+    updateAlumni(updated);
+    setAlumni(updated);
+  };
+
+  const engagementAvailability = getEngagementAvailability(alumni);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-12">
@@ -132,6 +177,13 @@ const AlumniDetail = () => {
               <Mail size={14} className="mr-1.5 text-slate-400" />
               <span>Send Email</span>
             </a>
+            <button
+              onClick={() => setShowEditModal(true)}
+              className="btn-secondary"
+            >
+              <Pencil size={14} className="mr-1.5 text-slate-400" />
+              <span>Edit Profile</span>
+            </button>
             <button 
               onClick={() => setShowInteractionForm(true)}
               className="btn-primary"
@@ -173,6 +225,24 @@ const AlumniDetail = () => {
                 <span className="text-slate-400 block text-[11px]">Record Last Updated</span>
                 <span className="text-slate-600">{alumni.lastUpdated || 'Current FY26 Cycle'}</span>
               </div>
+              <div>
+                <span className="text-slate-400 block text-[11px]">Last Contacted</span>
+                <span className="text-slate-600 tabular-nums">{alumni.lastContacted || 'No touchpoints logged'}</span>
+              </div>
+              {alumni.linkedinUrl && (
+                <div>
+                  <span className="text-slate-400 block text-[11px]">LinkedIn Profile</span>
+                  <a
+                    href={alumni.linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center space-x-1 text-[#BA0C2F] hover:underline font-medium break-all"
+                  >
+                    <span>View LinkedIn</span>
+                    <ExternalLink size={11} />
+                  </a>
+                </div>
+              )}
             </div>
           </div>
 
@@ -196,22 +266,41 @@ const AlumniDetail = () => {
 
           {/* Mentorship & University Engagement Readiness */}
           <div className="card-institutional p-5 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Campus Engagement Availability
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Campus Engagement Availability
+              </h3>
+              <span className="text-[10px] text-slate-400">Click to toggle</span>
+            </div>
             <div className="space-y-2 text-xs">
-              <div className="flex items-center space-x-2 text-slate-700">
-                <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
-                <span>Student Career Mentorship</span>
-              </div>
-              <div className="flex items-center space-x-2 text-slate-700">
-                <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
-                <span>Department Guest Panels</span>
-              </div>
-              <div className="flex items-center space-x-2 text-slate-700">
-                <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
-                <span>Regional Pioneer Chapter Events</span>
-              </div>
+              {ENGAGEMENT_OPTIONS.map(opt => {
+                const isActive = engagementAvailability[opt.key];
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => handleToggleEngagement(opt.key)}
+                    aria-pressed={isActive}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors ${
+                      isActive
+                        ? 'bg-emerald-50/70 border-emerald-200/80 text-slate-800 font-medium'
+                        : 'bg-slate-50/60 border-slate-200/70 text-slate-500 hover:bg-slate-100/70 hover:text-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center space-x-2">
+                      {isActive ? (
+                        <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                      ) : (
+                        <Circle size={15} className="text-slate-300 shrink-0" />
+                      )}
+                      <span>{opt.label}</span>
+                    </span>
+                    <span className={`text-[10px] font-semibold ${isActive ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {isActive ? 'Ready' : 'Off'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -345,6 +434,15 @@ const AlumniDetail = () => {
           </div>
         </div>
       </div>
+
+      <AlumniProfileModal
+        isOpen={showEditModal}
+        mode="edit"
+        initialProfile={alumni}
+        existingIndustries={existingIndustries}
+        onClose={() => setShowEditModal(false)}
+        onSave={handleSaveProfile}
+      />
     </div>
   );
 };

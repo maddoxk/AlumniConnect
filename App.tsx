@@ -59,8 +59,10 @@ const AppLayout = ({ children }: { children?: React.ReactNode }) => {
   const [alumniCount, setAlumniCount] = useState(0);
 
   useEffect(() => {
-    const list = getAlumni();
-    setAlumniCount(list.length);
+    const syncCount = () => setAlumniCount(getAlumni().length);
+    syncCount();
+    window.addEventListener('alumniconnect:data-changed', syncCount);
+    return () => window.removeEventListener('alumniconnect:data-changed', syncCount);
   }, [location.pathname]);
 
   const getBreadcrumbs = () => {
